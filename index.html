@@ -1,9 +1,13 @@
+<!-- Copyright (c) 2026 Batth. All Rights Reserved. Game: Sumo Push Duel. Unauthorized copying or redistribution is prohibited. -->
 <!DOCTYPE html>
 <html lang="en">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <meta name="author" content="Batth" />
+  <meta name="copyright" content="© 2026 Batth. All Rights Reserved." />
   <title>Sumo Push Duel</title>
+  <script src="https://www.youtube.com/game_api/v1"></script>
   <style>
     :root {
       --wood-dark: #3f2614;
@@ -425,6 +429,46 @@
     .score-pill .b { color: #5ca8ff; }
     .score-pill .r { color: #ff6b5b; }
 
+    .card-credit {
+      margin-top: 10px;
+      padding-top: 8px;
+      border-top: 1px solid rgba(107, 67, 36, 0.22);
+      font-size: 0.68rem;
+      font-weight: 700;
+      letter-spacing: 0.4px;
+      color: #6b4929;
+      opacity: 0.85;
+    }
+
+    #pause-overlay {
+      position: absolute;
+      inset: 0;
+      z-index: 40;
+      display: none;
+      align-items: center;
+      justify-content: center;
+      background: rgba(20, 14, 8, 0.45);
+      backdrop-filter: blur(2px);
+      pointer-events: auto;
+    }
+
+    #pause-overlay.visible {
+      display: flex;
+    }
+
+    .pause-pill {
+      background: rgba(43, 29, 18, 0.92);
+      border: 3px solid #f4d58d;
+      color: #fdf6e7;
+      padding: 12px 26px;
+      border-radius: 999px;
+      font-size: 1.25rem;
+      font-weight: 900;
+      letter-spacing: 2px;
+      text-transform: uppercase;
+      box-shadow: 0 10px 26px rgba(0, 0, 0, 0.4);
+    }
+
     @media (max-height: 640px) {
       .push-dock { padding: 6px 10px; }
       .push-btn { min-height: 50px; padding: 8px 12px; font-size: 0.94rem; }
@@ -495,6 +539,7 @@
         </div>
 
         <button id="btn-start" class="primary-btn">START</button>
+        <div class="card-credit">© 2026 Batth • All Rights Reserved</div>
       </div>
     </div>
 
@@ -526,12 +571,18 @@
         <p class="subtitle" id="match-subtext">Champion of the Dohyo!</p>
         <button id="btn-rematch" class="primary-btn">Play Again</button>
         <button id="btn-back-menu" class="secondary-btn">Main Menu</button>
+        <div class="card-credit">© 2026 Batth • All Rights Reserved</div>
       </div>
     </div>
 
     <!-- Countdown Overlay -->
     <div id="countdown-overlay">
       <div id="countdown-text">3</div>
+    </div>
+
+    <!-- Subtle YouTube Playables Pause Overlay -->
+    <div id="pause-overlay">
+      <div class="pause-pill">Paused</div>
     </div>
 
     <!-- BOTTOM DOCK: BLUE PLAYER PUSH BUTTON (Shown ONLY during active 'playing' state) -->
@@ -551,6 +602,147 @@
         // ==========================================================
         // 1. Offline Web Audio Synthesizer (Safely Wrapped)
         // ==========================================================
+        // ==========================================================
+        // 0. YouTube Playables SDK Integration (Safe Helper Guard)
+        // ==========================================================
+        const inPlayables = (typeof ytgame !== 'undefined' && ytgame && ytgame.IN_PLAYABLES_ENV === true);
+        const SAVE_KEY = 'sumo_push_duel_batth_save_v1';
+
+        const saveState = {
+          mode: '1p',
+          difficulty: 'normal',
+          totalWins: 0,
+          blueWins: 0,
+          redWins: 0,
+          soundMuted: false
+        };
+
+        const YTBridge = {
+          firstFrameSent: false,
+          gameReadySent: false,
+          isPaused: false,
+
+          sendFirstFrameReady: function () {
+            if (this.firstFrameSent) return;
+            this.firstFrameSent = true;
+            if (inPlayables && ytgame.game && typeof ytgame.game.firstFrameReady === 'function') {
+              try { ytgame.game.firstFrameReady(); } catch (_) {}
+            }
+          },
+
+          sendGameReady: function () {
+            if (this.gameReadySent) return;
+            this.gameReadySent = true;
+            if (inPlayables && ytgame.game && typeof ytgame.game.gameReady === 'function') {
+              try { ytgame.game.gameReady(); } catch (_) {}
+            }
+          },
+
+          syncAudioFromYT: function () {
+            if (inPlayables && ytgame.system && typeof ytgame.system.isAudioEnabled === 'function') {
+              try {
+                const enabled = ytgame.system.isAudioEnabled();
+                if (typeof enabled === 'boolean') {
+                  AudioSys.muted = !enabled;
+                  if (btnMute) btnMute.textContent = AudioSys.muted ? '🔇' : '🔊';
+                }
+              } catch (_) {}
+            }
+          },
+
+          bindEvents: function (onPauseCb, onResumeCb) {
+            if (!inPlayables || !ytgame.system) return;
+            try {
+              if (typeof ytgame.system.onAudioEnabledChange === 'function') {
+                ytgame.system.onAudioEnabledChange(function (isAudioEnabled) {
+                  AudioSys.muted = !isAudioEnabled;
+                  saveState.soundMuted = AudioSys.muted;
+                  if (btnMute) btnMute.textContent = AudioSys.muted ? '🔇' : '🔊';
+                  if (AudioSys.ctx) {
+                    try {
+                      if (AudioSys.muted && AudioSys.ctx.state === 'running') {
+                        AudioSys.ctx.suspend().catch(function () {});
+                      } else if (!AudioSys.muted && !YTBridge.isPaused && AudioSys.ctx.state === 'suspended') {
+                        AudioSys.ctx.resume().catch(function () {});
+                      }
+                    } catch (_) {}
+                  }
+                  YTBridge.save();
+                });
+              }
+              if (typeof ytgame.system.onPause === 'function') {
+                ytgame.system.onPause(function () {
+                  YTBridge.isPaused = true;
+                  onPauseCb();
+                });
+              }
+              if (typeof ytgame.system.onResume === 'function') {
+                ytgame.system.onResume(function () {
+                  YTBridge.isPaused = false;
+                  onResumeCb();
+                });
+              }
+            } catch (_) {}
+          },
+
+          load: async function () {
+            let raw = null;
+            if (inPlayables && ytgame.game && typeof ytgame.game.loadData === 'function') {
+              try {
+                raw = await ytgame.game.loadData();
+              } catch (_) {
+                raw = null;
+              }
+            } else {
+              try {
+                raw = window.localStorage.getItem(SAVE_KEY);
+              } catch (_) {
+                raw = null;
+              }
+            }
+            if (raw && typeof raw === 'string') {
+              try {
+                const parsed = JSON.parse(raw);
+                if (parsed && typeof parsed === 'object') {
+                  if (parsed.mode === '1p' || parsed.mode === '2p') saveState.mode = parsed.mode;
+                  if (parsed.difficulty === 'easy' || parsed.difficulty === 'normal' || parsed.difficulty === 'hard') {
+                    saveState.difficulty = parsed.difficulty;
+                  }
+                  if (typeof parsed.totalWins === 'number') saveState.totalWins = parsed.totalWins;
+                  if (typeof parsed.blueWins === 'number') saveState.blueWins = parsed.blueWins;
+                  if (typeof parsed.redWins === 'number') saveState.redWins = parsed.redWins;
+                  if (typeof parsed.soundMuted === 'boolean') saveState.soundMuted = parsed.soundMuted;
+                }
+              } catch (_) {}
+            }
+          },
+
+          save: function () {
+            const payload = JSON.stringify(saveState);
+            if (inPlayables && ytgame.game && typeof ytgame.game.saveData === 'function') {
+              try {
+                const p = ytgame.game.saveData(payload);
+                if (p && typeof p.catch === 'function') p.catch(function () {});
+              } catch (_) {}
+            } else {
+              try {
+                window.localStorage.setItem(SAVE_KEY, payload);
+              } catch (_) {}
+            }
+          },
+
+          sendScore: function (score) {
+            if (!inPlayables || !ytgame.engagement || typeof ytgame.engagement.sendScore !== 'function') {
+              return;
+            }
+            const intScore = Math.max(0, Math.floor(Number(score) || 0));
+            try {
+              const p = ytgame.engagement.sendScore({ value: intScore });
+              if (p && typeof p.catch === 'function') p.catch(function () {});
+            } catch (_) {}
+          }
+        };
+
         const AudioSys = {
           ctx: null,
           muted: false,
@@ -633,6 +825,7 @@
 
         const countdownOverlay = document.getElementById('countdown-overlay');
         const countdownText = document.getElementById('countdown-text');
+        const pauseOverlay = document.getElementById('pause-overlay');
 
         const roundOverlay = document.getElementById('round-overlay');
         const roundBadge = document.getElementById('round-badge');
@@ -857,6 +1050,11 @@
 
           if (isMatchOver) {
             state.phase = 'match_over';
+            saveState.totalWins += 1;
+            if (winner === 'blue') saveState.blueWins += 1;
+            else saveState.redWins += 1;
+            YTBridge.save();
+            YTBridge.sendScore(saveState.totalWins);
             AudioSys.matchWin();
             matchWinnerText.textContent = winner === 'blue'
               ? 'BLUE (P1) WINS!'
@@ -867,6 +1065,7 @@
           } else {
             state.phase = 'round_over';
             state.autoNextTimer = 2.2;
+            YTBridge.sendScore(saveState.totalWins + state.blueScore);
             AudioSys.roundWin();
             roundBadge.textContent = 'ROUND ' + state.roundNumber + ' COMPLETE';
             roundWinnerText.textContent = winner === 'blue'
@@ -891,7 +1090,7 @@
 
         function handlePush(player, fromBot) {
           if (!fromBot) AudioSys.unlock();
-          if (state.phase !== 'playing') return;
+          if (state.phase !== 'playing' || YTBridge.isPaused) return;
 
           if (!fromBot) {
             if (player === 'blue') flashButton(btnPushBlue);
@@ -950,7 +1149,7 @@
         });
 
         window.addEventListener('keydown', function (e) {
-          if (e.repeat) return;
+          if (e.repeat || YTBridge.isPaused) return;
           const code = e.code;
           if (state.phase === 'playing') {
             if (code === 'KeyA' || code === 'ArrowLeft' || code === 'Space') {
@@ -973,6 +1172,20 @@
             modeSelector.querySelectorAll('.choice-btn').forEach(function (b) { b.classList.remove('selected'); });
             btn.classList.add('selected');
             state.mode = btn.dataset.mode;
+            saveState.mode = state.mode;
+            YTBridge.save();
+            updateHUD();
+          });
+        });
+
+        diffSelector.querySelectorAll('.choice-btn').forEach(function (btn) {
+          btn.addEventListener('click', function () {
+            AudioSys.unlock();
+            diffSelector.querySelectorAll('.choice-btn').forEach(function (b) { b.classList.remove('selected'); });
+            btn.classList.add('selected');
+            state.difficulty = btn.dataset.diff;
+            saveState.difficulty = state.difficulty;
+            YTBridge.save();
             updateHUD();
           });
         });
@@ -1000,13 +1213,16 @@
         });
         btnMute.addEventListener('click', function () {
           AudioSys.muted = !AudioSys.muted;
+          saveState.soundMuted = AudioSys.muted;
           btnMute.textContent = AudioSys.muted ? '🔇' : '🔊';
+          YTBridge.save();
         });
 
         // ==========================================================
         // 8. Physics Update Loop
         // ==========================================================
         function update(dt) {
+          if (YTBridge.isPaused) return;
           state.wobbleTime += dt;
 
           if (state.phase === 'countdown') {
@@ -1537,25 +1753,83 @@
           }
 
           drawParticles();
+
+          // Subtle copyright watermark on the stadium grass
+          ctx.save();
+          ctx.font = '700 ' + Math.max(10, Math.round(11 * state.scale)) + 'px system-ui, -apple-system, sans-serif';
+          ctx.fillStyle = 'rgba(253, 246, 231, 0.42)';
+          ctx.textAlign = 'right';
+          ctx.textBaseline = 'bottom';
+          ctx.fillText('© 2026 Batth', state.w - 14, state.h - 10);
+          ctx.restore();
+
           ctx.restore();
         }
 
         // ==========================================================
         // 10. Main Loop Start
         // ==========================================================
+        // 10. Main Loop Start & Playables Initialization
+        // ==========================================================
         let lastTime = performance.now();
         function loop(now) {
-          const dt = Math.min((now - lastTime) / 1000, 0.05);
+          const dt = YTBridge.isPaused ? 0 : Math.min((now - lastTime) / 1000, 0.05);
           lastTime = now;
           update(dt);
           render();
+          if (!YTBridge.firstFrameSent) {
+            YTBridge.sendFirstFrameReady();
+          }
           requestAnimationFrame(loop);
         }
+
+        YTBridge.bindEvents(
+          function onPause() {
+            if (pauseOverlay && (state.phase === 'playing' || state.phase === 'countdown')) {
+              pauseOverlay.classList.add('visible');
+            }
+            if (AudioSys.ctx && AudioSys.ctx.state === 'running') {
+              try { AudioSys.ctx.suspend().catch(function () {}); } catch (_) {}
+            }
+          },
+          function onResume() {
+            lastTime = performance.now();
+            if (pauseOverlay) pauseOverlay.classList.remove('visible');
+            if (!AudioSys.muted && AudioSys.ctx && AudioSys.ctx.state === 'suspended') {
+              try { AudioSys.ctx.resume().catch(function () {}); } catch (_) {}
+            }
+          }
+        );
 
         resizeCanvas();
         updateHUD();
         syncOverlays();
+        render();
+        YTBridge.sendFirstFrameReady();
         requestAnimationFrame(loop);
+
+        // Load saved preferences/stats & sync initial YouTube audio state
+        YTBridge.load().then(function () {
+          state.mode = saveState.mode;
+          state.difficulty = saveState.difficulty;
+          AudioSys.muted = saveState.soundMuted;
+          YTBridge.syncAudioFromYT();
+
+          modeSelector.querySelectorAll('.choice-btn').forEach(function (b) {
+            b.classList.toggle('selected', b.dataset.mode === state.mode);
+          });
+          diffSelector.querySelectorAll('.choice-btn').forEach(function (b) {
+            b.classList.toggle('selected', b.dataset.diff === state.difficulty);
+          });
+          if (btnMute) btnMute.textContent = AudioSys.muted ? '🔇' : '🔊';
+
+          updateHUD();
+          syncOverlays();
+          YTBridge.sendGameReady();
+        }).catch(function () {
+          YTBridge.syncAudioFromYT();
+          YTBridge.sendGameReady();
+        });
       })();
     });
   </script>
